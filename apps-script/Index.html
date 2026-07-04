@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <div class="app">
+    <h1>Product Catalog Admin</h1>
+    <div id="error-banner" class="error-banner hidden"></div>
+
+    <!-- PIN screen -->
+    <section id="screen-pin" class="screen">
+      <label for="pin-input">Enter PIN</label>
+      <input id="pin-input" type="password" inputmode="numeric" autocomplete="off">
+      <button id="pin-submit">Unlock</button>
+    </section>
+
+    <!-- Action selector -->
+    <section id="screen-action" class="screen hidden">
+      <h2>What would you like to do?</h2>
+      <div class="action-buttons">
+        <button id="action-create" class="primary">Add a new product</button>
+        <button id="action-update">Update a product</button>
+        <button id="action-delete" class="danger-outline">Delete a product</button>
+      </div>
+    </section>
+
+    <!-- Code selector (Update / Delete) -->
+    <section id="screen-code-select" class="screen hidden">
+      <h2 id="code-select-heading">Select a product</h2>
+      <label for="code-select">Product</label>
+      <select id="code-select"></select>
+      <div class="button-row">
+        <button id="code-select-back">Back</button>
+        <button id="code-select-continue" class="primary">Continue</button>
+      </div>
+    </section>
+
+    <!-- Product form (Create / Update) -->
+    <section id="screen-form" class="screen hidden">
+      <h2 id="form-heading">Add a new product</h2>
+
+      <label for="field-code">Code</label>
+      <input id="field-code" type="text" readonly placeholder="Auto-generated on save">
+
+      <label for="field-name">Product name</label>
+      <input id="field-name" type="text">
+
+      <label for="field-category">Category</label>
+      <select id="field-category"></select>
+
+      <label for="field-tag">Tag</label>
+      <select id="field-tag"></select>
+
+      <div class="field-pair">
+        <div>
+          <label for="field-price">Price</label>
+          <input id="field-price" type="number" min="0" step="0.01">
+        </div>
+        <div>
+          <label for="field-stock">Stock</label>
+          <input id="field-stock" type="number" min="0" step="1">
+        </div>
+      </div>
+
+      <label>Images</label>
+      <div class="image-slots">
+        <div class="image-slot" data-slot="1">
+          <img class="image-preview hidden">
+          <input type="file" accept="image/*" data-slot-input="1">
+        </div>
+        <div class="image-slot" data-slot="2">
+          <img class="image-preview hidden">
+          <input type="file" accept="image/*" data-slot-input="2">
+        </div>
+        <div class="image-slot" data-slot="3">
+          <img class="image-preview hidden">
+          <input type="file" accept="image/*" data-slot-input="3">
+        </div>
+      </div>
+
+      <label for="field-reel-link">Reel link</label>
+      <input id="field-reel-link" type="url" placeholder="https://instagram.com/reel/...">
+
+      <label for="field-description">Description</label>
+      <textarea id="field-description" rows="3"></textarea>
+
+      <div class="field-pair">
+        <div>
+          <label for="field-active">Active</label>
+          <select id="field-active">
+            <option value="YES">YES</option>
+            <option value="NO">NO</option>
+          </select>
+        </div>
+        <div>
+          <label for="field-discount">Discount (%)</label>
+          <input id="field-discount" type="number" min="0" max="100" step="1">
+        </div>
+      </div>
+
+      <div class="button-row">
+        <button id="form-back">Back</button>
+        <button id="form-submit" class="primary">Save product</button>
+      </div>
+    </section>
+
+    <!-- Delete confirmation -->
+    <section id="screen-delete-confirm" class="screen hidden">
+      <h2>Confirm delete</h2>
+      <p>This will permanently remove the product from the sheet. This can't be undone.</p>
+      <div id="delete-summary" class="summary-box"></div>
+      <div class="button-row">
+        <button id="delete-cancel">Cancel</button>
+        <button id="delete-confirm" class="danger">Delete product</button>
+      </div>
+    </section>
+
+    <!-- Success screen -->
+    <section id="screen-success" class="screen hidden">
+      <h2 id="success-heading">Done</h2>
+      <p id="success-message"></p>
+      <div class="button-row">
+        <button id="success-done" class="primary">Back to menu</button>
+      </div>
+    </section>
+
+    <div id="loading-overlay" class="loading-overlay hidden">
+      <div class="spinner"></div>
+      <div id="loading-message">Working...</div>
+    </div>
+  </div>
+
+  <?!= include('JavaScript'); ?>
+</body>
+</html>

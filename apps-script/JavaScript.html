@@ -1,0 +1,422 @@
+<script>
+(function () {
+  'use strict';
+
+  var pin = sessionStorage.getItem('adminPin') || '';
+  var formOptions = { categories: [], tags: [] };
+  var currentAction = null; // 'create' | 'update' | 'delete'
+  var currentCode = null;
+  var currentProduct = null; // full row data when editing/deleting
+  var pendingImageFiles = { 1: null, 2: null, 3: null }; // File objects picked but not yet uploaded
+  var existingImageUrls = { 1: '', 2: '', 3: '' };
+
+  var IMAGE_MAX_DIMENSION = 1600;
+  var IMAGE_JPEG_QUALITY = 0.8;
+
+  // ---- server call helper -------------------------------------------------
+
+  function runServer(fnName) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(function (err) { reject(err); })
+        [fnName].apply(null, args);
+    });
+  }
+
+  // ---- screen management ---------------------------------------------------
+
+  function showScreen(id) {
+    document.querySelectorAll('.screen').forEach(function (el) {
+      el.classList.add('hidden');
+    });
+    document.getElementById(id).classList.remove('hidden');
+  }
+
+  function showError(err) {
+    var message = (err && err.message) ? err.message : String(err);
+    var banner = document.getElementById('error-banner');
+    banner.textContent = message;
+    banner.classList.remove('hidden');
+  }
+
+  function clearError() {
+    document.getElementById('error-banner').classList.add('hidden');
+  }
+
+  function setLoading(isLoading, message) {
+    var overlay = document.getElementById('loading-overlay');
+    document.getElementById('loading-message').textContent = message || 'Working...';
+    overlay.classList.toggle('hidden', !isLoading);
+  }
+
+  // ---- PIN screen -----------------------------------------------------------
+
+  document.getElementById('pin-submit').addEventListener('click', function () {
+    var value = document.getElementById('pin-input').value;
+    if (!value) return;
+    clearError();
+    setLoading(true, 'Checking PIN...');
+    runServer('verifyPin', value)
+      .then(function (ok) {
+        if (!ok) throw new Error('Incorrect PIN.');
+        pin = value;
+        sessionStorage.setItem('adminPin', pin);
+        return runServer('getFormOptions', pin);
+      })
+      .then(function (options) {
+        formOptions = options;
+        populateSelect('field-category', formOptions.categories, formOptions.categories);
+        populateSelect('field-tag', formOptions.tags, formOptions.tags.map(function (t) {
+          return t || 'None';
+        }));
+        setLoading(false);
+        showScreen('screen-action');
+      })
+      .catch(function (err) {
+        setLoading(false);
+        showError(err);
+      });
+  });
+
+  function populateSelect(id, values, labels) {
+    var select = document.getElementById(id);
+    select.innerHTML = '';
+    values.forEach(function (value, i) {
+      var opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = labels[i];
+      select.appendChild(opt);
+    });
+  }
+
+  // ---- Action screen ----------------------------------------------------------
+
+  document.getElementById('action-create').addEventListener('click', function () {
+    currentAction = 'create';
+    currentCode = null;
+    currentProduct = null;
+    resetForm();
+    document.getElementById('form-heading').textContent = 'Add a new product';
+    clearError();
+    showScreen('screen-form');
+  });
+
+  document.getElementById('action-update').addEventListener('click', function () {
+    currentAction = 'update';
+    goToCodeSelect('Select a product to update');
+  });
+
+  document.getElementById('action-delete').addEventListener('click', function () {
+    currentAction = 'delete';
+    goToCodeSelect('Select a product to delete');
+  });
+
+  function goToCodeSelect(heading) {
+    clearError();
+    setLoading(true, 'Loading products...');
+    runServer('listProducts', pin)
+      .then(function (products) {
+        document.getElementById('code-select-heading').textContent = heading;
+        var select = document.getElementById('code-select');
+        select.innerHTML = '';
+        if (products.length === 0) {
+          var opt = document.createElement('option');
+          opt.textContent = 'No products yet';
+          opt.disabled = true;
+          select.appendChild(opt);
+        }
+        products.forEach(function (p) {
+          var opt = document.createElement('option');
+          opt.value = p.code;
+          opt.textContent = p.code + ' — ' + p.name;
+          select.appendChild(opt);
+        });
+        setLoading(false);
+        showScreen('screen-code-select');
+      })
+      .catch(function (err) {
+        setLoading(false);
+        showError(err);
+      });
+  }
+
+  document.getElementById('code-select-back').addEventListener('click', function () {
+    clearError();
+    showScreen('screen-action');
+  });
+
+  document.getElementById('code-select-continue').addEventListener('click', function () {
+    var code = document.getElementById('code-select').value;
+    if (!code) return;
+    clearError();
+    setLoading(true, 'Loading product...');
+    runServer('getProductByCode', pin, code)
+      .then(function (product) {
+        currentCode = code;
+        currentProduct = product;
+        setLoading(false);
+        if (currentAction === 'update') {
+          fillFormFromProduct(product);
+          document.getElementById('form-heading').textContent = 'Update ' + product.Code;
+          showScreen('screen-form');
+        } else {
+          renderDeleteSummary(product);
+          showScreen('screen-delete-confirm');
+        }
+      })
+      .catch(function (err) {
+        setLoading(false);
+        showError(err);
+      });
+  });
+
+  // ---- Product form -------------------------------------------------------
+
+  function resetForm() {
+    document.getElementById('field-code').value = '';
+    document.getElementById('field-name').value = '';
+    document.getElementById('field-category').selectedIndex = 0;
+    document.getElementById('field-tag').selectedIndex = 0;
+    document.getElementById('field-price').value = '';
+    document.getElementById('field-stock').value = '';
+    document.getElementById('field-reel-link').value = '';
+    document.getElementById('field-description').value = '';
+    document.getElementById('field-active').value = 'YES';
+    document.getElementById('field-discount').value = '';
+    [1, 2, 3].forEach(function (slot) {
+      pendingImageFiles[slot] = null;
+      existingImageUrls[slot] = '';
+      setImagePreview(slot, '');
+      document.querySelector('input[data-slot-input="' + slot + '"]').value = '';
+    });
+  }
+
+  function fillFormFromProduct(product) {
+    resetForm();
+    document.getElementById('field-code').value = product['Code'] || '';
+    document.getElementById('field-name').value = product['Product name'] || '';
+    document.getElementById('field-category').value = product['Category'] || '';
+    document.getElementById('field-tag').value = product['Tag'] || '';
+    document.getElementById('field-price').value = product['Price'] || '';
+    document.getElementById('field-stock').value = product['Stock'] || '';
+    document.getElementById('field-reel-link').value = product['Reel link'] || '';
+    document.getElementById('field-description').value = product['Description'] || '';
+    document.getElementById('field-active').value = product['Active'] || 'YES';
+    document.getElementById('field-discount').value = product['Discount'] || '';
+    [1, 2, 3].forEach(function (slot) {
+      var url = product['Image URL ' + slot] || '';
+      existingImageUrls[slot] = url;
+      setImagePreview(slot, url);
+    });
+  }
+
+  function setImagePreview(slot, url) {
+    var img = document.querySelector('.image-slot[data-slot="' + slot + '"] .image-preview');
+    if (url) {
+      img.src = url;
+      img.classList.remove('hidden');
+    } else {
+      img.src = '';
+      img.classList.add('hidden');
+    }
+  }
+
+  [1, 2, 3].forEach(function (slot) {
+    document.querySelector('input[data-slot-input="' + slot + '"]').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      pendingImageFiles[slot] = file;
+      var reader = new FileReader();
+      reader.onload = function (ev) { setImagePreviewSrc(slot, ev.target.result); };
+      reader.readAsDataURL(file);
+    });
+  });
+
+  function setImagePreviewSrc(slot, src) {
+    var img = document.querySelector('.image-slot[data-slot="' + slot + '"] .image-preview');
+    img.src = src;
+    img.classList.remove('hidden');
+  }
+
+  document.getElementById('form-back').addEventListener('click', function () {
+    clearError();
+    if (currentAction === 'create') {
+      showScreen('screen-action');
+    } else {
+      showScreen('screen-code-select');
+    }
+  });
+
+  function compressImage(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function (e) {
+        var img = new Image();
+        img.onload = function () {
+          var scale = Math.min(1, IMAGE_MAX_DIMENSION / Math.max(img.width, img.height));
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          var dataUrl = canvas.toDataURL('image/jpeg', IMAGE_JPEG_QUALITY);
+          resolve({
+            base64: dataUrl.split(',')[1],
+            mimeType: 'image/jpeg',
+            filename: file.name.replace(/\.[^.]+$/, '') + '.jpg'
+          });
+        };
+        img.onerror = function () { reject(new Error('Could not read image file.')); };
+        img.src = e.target.result;
+      };
+      reader.onerror = function () { reject(new Error('Could not read image file.')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function uploadPendingImages() {
+    var slots = [1, 2, 3];
+    var results = { 1: existingImageUrls[1], 2: existingImageUrls[2], 3: existingImageUrls[3] };
+
+    return slots.reduce(function (chain, slot) {
+      return chain.then(function () {
+        if (!pendingImageFiles[slot]) return;
+        setLoading(true, 'Uploading image ' + slot + '...');
+        return compressImage(pendingImageFiles[slot])
+          .then(function (compressed) {
+            return runServer('uploadImageToCloudinary', pin, compressed.base64, compressed.mimeType, compressed.filename);
+          })
+          .then(function (url) { results[slot] = url; });
+      });
+    }, Promise.resolve()).then(function () { return results; });
+  }
+
+  function readFormData() {
+    return {
+      name: document.getElementById('field-name').value.trim(),
+      category: document.getElementById('field-category').value,
+      tag: document.getElementById('field-tag').value,
+      price: document.getElementById('field-price').value,
+      stock: document.getElementById('field-stock').value,
+      reelLink: document.getElementById('field-reel-link').value.trim(),
+      description: document.getElementById('field-description').value.trim(),
+      active: document.getElementById('field-active').value,
+      discount: document.getElementById('field-discount').value
+    };
+  }
+
+  function validateFormClientSide(data) {
+    if (!data.name) return 'Product name is required.';
+    if (!data.category) return 'Category is required.';
+    if (data.price === '' || isNaN(Number(data.price))) return 'Price must be a number.';
+    if (data.stock === '' || isNaN(Number(data.stock))) return 'Stock must be a number.';
+    return null;
+  }
+
+  document.getElementById('form-submit').addEventListener('click', function () {
+    var data = readFormData();
+    var validationError = validateFormClientSide(data);
+    if (validationError) {
+      showError(new Error(validationError));
+      return;
+    }
+    clearError();
+    setLoading(true, 'Saving...');
+
+    uploadPendingImages()
+      .then(function (imageUrls) {
+        data.imageUrl1 = imageUrls[1];
+        data.imageUrl2 = imageUrls[2];
+        data.imageUrl3 = imageUrls[3];
+        setLoading(true, 'Saving product...');
+        if (currentAction === 'create') {
+          return runServer('createProduct', pin, data);
+        }
+        return runServer('updateProduct', pin, currentCode, data);
+      })
+      .then(function (result) {
+        setLoading(false);
+        document.getElementById('success-heading').textContent =
+          currentAction === 'create' ? 'Product added' : 'Product updated';
+        document.getElementById('success-message').textContent =
+          'Code: ' + result.code;
+        showScreen('screen-success');
+      })
+      .catch(function (err) {
+        setLoading(false);
+        showError(err);
+      });
+  });
+
+  // ---- Delete confirmation --------------------------------------------------
+
+  function renderDeleteSummary(product) {
+    var box = document.getElementById('delete-summary');
+    box.innerHTML = '';
+    [
+      ['Code', product['Code']],
+      ['Name', product['Product name']],
+      ['Category', product['Category']],
+      ['Price', product['Price']]
+    ].forEach(function (pair) {
+      var div = document.createElement('div');
+      div.textContent = pair[0] + ': ' + pair[1];
+      box.appendChild(div);
+    });
+  }
+
+  document.getElementById('delete-cancel').addEventListener('click', function () {
+    clearError();
+    showScreen('screen-action');
+  });
+
+  document.getElementById('delete-confirm').addEventListener('click', function () {
+    clearError();
+    setLoading(true, 'Deleting...');
+    runServer('deleteProduct', pin, currentCode)
+      .then(function (result) {
+        setLoading(false);
+        document.getElementById('success-heading').textContent = 'Product deleted';
+        document.getElementById('success-message').textContent = 'Code: ' + result.code;
+        showScreen('screen-success');
+      })
+      .catch(function (err) {
+        setLoading(false);
+        showError(err);
+      });
+  });
+
+  // ---- Success screen ---------------------------------------------------------
+
+  document.getElementById('success-done').addEventListener('click', function () {
+    clearError();
+    showScreen('screen-action');
+  });
+
+  // ---- Init -------------------------------------------------------------------
+
+  if (pin) {
+    setLoading(true, 'Checking PIN...');
+    runServer('getFormOptions', pin)
+      .then(function (options) {
+        formOptions = options;
+        populateSelect('field-category', formOptions.categories, formOptions.categories);
+        populateSelect('field-tag', formOptions.tags, formOptions.tags.map(function (t) {
+          return t || 'None';
+        }));
+        setLoading(false);
+        showScreen('screen-action');
+      })
+      .catch(function () {
+        sessionStorage.removeItem('adminPin');
+        pin = '';
+        setLoading(false);
+        showScreen('screen-pin');
+      });
+  } else {
+    showScreen('screen-pin');
+  }
+})();
+</script>
